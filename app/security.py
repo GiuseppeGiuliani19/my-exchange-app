@@ -1,11 +1,13 @@
 """Protezioni comuni: intestazioni del browser, limiti agli invii ripetuti e pagine riservate."""
+from datetime import timedelta
 from functools import wraps
 
-from django.core.cache import cache
 from django.http import Http404
+from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from .accessi import client_ip
+from .models import Attempt
 
 CSP = ("default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
        "form-action 'self'; frame-ancestors 'none'")
@@ -22,20 +24,18 @@ class SecurityHeaders:
 
 
 def _key(request, action):
-    return 'limit:' + salted_hmac('limit', f'{action}:{client_ip(request)}', algorithm='sha256').hexdigest()
+    return salted_hmac('limit', f'{action}:{client_ip(request)}', algorithm='sha256').hexdigest()
 
 
 def blocked(request, action, limit):
-    return cache.get(_key(request, action), 0) >= limit
+    return Attempt.objects.filter(key=_key(request, action), expires_at__gt=timezone.now()).count() >= limit
 
 
 def record(request, action, seconds):
-    key = _key(request, action)
-    cache.add(key, 0, seconds)
-    try:
-        cache.incr(key)
-    except ValueError:  # scaduto proprio adesso
-        cache.set(key, 1, seconds)
+    """Nel database e non in memoria: così il limite vale per tutti i processi del sito insieme."""
+    now = timezone.now()
+    Attempt.objects.filter(expires_at__lte=now).delete()
+    Attempt.objects.create(key=_key(request, action), expires_at=now + timedelta(seconds=seconds))
 
 
 def staff_only(view):

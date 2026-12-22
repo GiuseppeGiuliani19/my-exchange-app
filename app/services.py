@@ -4,10 +4,11 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from django.db import transaction
 from django.db.models import F, Max, Min, Q, Sum
 
-from .models import CRYPTOS, Order, Trade, Wallet
+from .models import CRYPTOS, MAX_AMOUNT, Order, Trade, Wallet
 
 STEP = Decimal('0.00001')
 MIN_TOTAL = Decimal('0.01')
+MAX_OPEN = 50  # ordini aperti per utente: ognuno occupa una riga del mercato visto da tutti
 
 
 class OrderError(Exception):
@@ -52,10 +53,14 @@ def place_order(user, *, choice, crypto, quantity, price, reserved_for=None):
         raise OrderError('Prima di fare un ordine devi creare un portafoglio.')
     if quantity <= 0 or price <= 0:
         raise OrderError('Prezzo e quantità devono essere maggiori di zero.')
+    if max(quantity, price) > MAX_AMOUNT:
+        raise OrderError('Prezzo e quantità possono arrivare al massimo a un miliardo.')
     if cost(price, quantity) < MIN_TOTAL:
         raise OrderError('Il valore dell\'ordine deve essere di almeno 1 centesimo.')
     if reserved_for == user:
         raise OrderError('Non puoi riservare un ordine a te stesso.')
+    if Order.objects.filter(profile=user, status=Order.OPEN).count() >= MAX_OPEN:
+        raise OrderError(f'Hai già {MAX_OPEN} ordini aperti: annullane uno per farne altri.')
     if choice == Order.BUY and cost(price, quantity, ROUND_UP) > available(wallet, 'fiat'):
         raise OrderError('Fondi in euro insufficienti (considera anche gli ordini aperti).')
     if choice == Order.SELL and quantity > available(wallet, crypto):

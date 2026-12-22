@@ -38,7 +38,10 @@ def orders_executed(request):
 @login_required
 def order_new(request):
     form = OrderForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
+    if request.method == 'POST' and blocked(request, 'order', 60):
+        form.add_error(None, 'Troppi ordini in poco tempo: riprova tra qualche minuto.')
+    elif request.method == 'POST' and form.is_valid():
+        record(request, 'order', 10 * 60)
         data = form.cleaned_data
         try:
             order = place_order(
@@ -112,18 +115,22 @@ def tutorial(request):
 
 def register(request):
     form = RegisterForm(request.POST or None)
-    if request.method == 'POST' and blocked(request, 'register', 10):
-        form.add_error(None, 'Troppe registrazioni da questo indirizzo: riprova più tardi.')
-    elif request.method == 'POST' and form.is_valid():
-        try:
-            with transaction.atomic():
-                form.save()
-        except IntegrityError:  # lo stesso nome inviato due volte nello stesso istante
-            form.add_error('username', 'Questo nome utente è già in uso.')
+    if request.method == 'POST':
+        if blocked(request, 'register', 10) or blocked(request, 'register-try', 20):
+            messages.error(request, 'Troppe registrazioni da questo indirizzo: riprova più tardi.')
+            form = RegisterForm()  # vuoto: gli errori direbbero ancora quali nomi esistono
         else:
-            record(request, 'register', 60 * 60)
-            messages.success(request, 'Registrazione completata, ora accedi.')
-            return redirect('login')
+            record(request, 'register-try', 60 * 60)  # anche gli invii respinti contano
+            if form.is_valid():
+                try:
+                    with transaction.atomic():
+                        form.save()
+                except IntegrityError:  # lo stesso nome inviato due volte nello stesso istante
+                    form.add_error('username', 'Questo nome utente è già in uso.')
+                else:
+                    record(request, 'register', 60 * 60)
+                    messages.success(request, 'Registrazione completata, ora accedi.')
+                    return redirect('login')
     return render(request, 'app/form.html', {'form': form, 'title': 'Registrati', 'button': 'Crea account'})
 
 

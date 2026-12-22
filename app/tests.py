@@ -10,15 +10,19 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
 from django.db import IntegrityError, connection
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 
+from . import accessi
 from .models import AccessAlert, FailedLogin, Order, Trade, Wallet
+from .security import blocked, record
 from .services import OrderError, available, cancel_order, market_summary, place_order
 
 
 class ExchangeTests(TestCase):
     def setUp(self):
         self.a, self.b, self.c = (User.objects.create_user(n, password='pw-Test-12345') for n in 'abc')
+        cache.clear()
+        self.addCleanup(cache.clear)
         for user in (self.a, self.b):
             Wallet.objects.create(profile=user, fiat_budget=D('1000'), btc_budget=D('2'))
 
@@ -159,6 +163,44 @@ class ExchangeTests(TestCase):
         self.assertContains(self.client.post('/order/new/', {**data, 'quantity': '99'}), 'insufficienti')
         self.assertContains(self.client.get('/?crypto=btc'), 'In acquisto')
 
+    def test_huge_numbers_are_refused_and_the_market_stays_up(self):
+        huge = '999999999999999.99999'
+        self.client.force_login(self.a)
+        order = {'choice': 'sell', 'crypto': 'btc', 'quantity': '0.00001', 'price': huge}
+        for data in (order, {**order, 'choice': 'buy', 'quantity': huge}):
+            self.assertContains(self.client.post('/order/new/', data), 'minore o uguale')
+        with self.assertRaises(OrderError):
+            self.order(self.a, 'sell', qty='0.00001', price=huge)
+        self.client.force_login(self.c)
+        zero = dict.fromkeys(('btc_budget', 'eth_budget', 'dot_budget', 'ada_budget'), '0')
+        self.assertContains(self.client.post('/wallet/new/', {'fiat_budget': huge, **zero}), 'minore o uguale')
+        for page in ('/', '/wallet'):
+            self.assertEqual(self.client.get(page).status_code, 200)
+
+    def test_largest_accepted_numbers_work(self):
+        Wallet.objects.filter(profile=self.a).update(fiat_budget=D('1000000000'), btc_budget=D('1000000000'))
+        self.order(self.a, 'sell', qty='1000000000', price='1000000000')
+        self.client.force_login(self.a)
+        for page in ('/', '/wallet', '/orders_executed'):
+            self.assertEqual(self.client.get(page).status_code, 200)
+
+    def test_open_orders_are_limited(self):
+        first = [self.order(self.a, 'sell', qty='0.001', price=str(100 + n)) for n in range(50)][0]
+        with self.assertRaises(OrderError):
+            self.order(self.a, 'sell', qty='0.001')
+        cancel_order(self.a, first.pk)
+        self.order(self.a, 'sell', qty='0.001')  # annullandone uno si libera un posto
+        self.order(self.b, 'buy', qty='0.001', price='50')  # gli altri utenti non c'entrano
+
+    def test_repeated_orders_are_limited(self):
+        self.client.force_login(self.a)
+        for _ in range(61):
+            page = self.client.post('/order/new/', {'choice': 'sell', 'crypto': 'btc', 'quantity': '0.001', 'price': '100'})
+            cancel_order(self.a, Order.objects.first().pk)
+        self.assertContains(page, 'Troppi ordini')
+        self.assertEqual(Order.objects.count(), 60)
+
+
 class SecurityTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -213,6 +255,34 @@ class SecurityTests(TestCase):
             self.wrong_login(6, username='PasswordScrittaQui!')
         self.assertIn('203.0.113.9', log.output[0])
         self.assertNotIn('PasswordScrittaQui!', ''.join(log.output))
+
+    def test_guessing_usernames_is_limited(self):
+        data = {'username': 'capo', 'email': 'x@example.com', 'password1': 'a', 'password2': 'b'}
+        for _ in range(20):
+            self.assertContains(self.client.post('/register/', data), 'già presente')
+        page = self.client.post('/register/', data)
+        self.assertContains(page, 'Troppe registrazioni')
+        self.assertNotContains(page, 'già presente')
+
+    def test_limits_are_shared_between_processes(self):
+        request = RequestFactory().get('/')
+        for _ in range(3):
+            record(request, 'prova', 600)
+        cache.clear()  # un altro processo non vede la memoria di questo
+        self.assertTrue(blocked(request, 'prova', 3))
+        self.assertFalse(blocked(request, 'altra', 3))
+
+    def test_one_ipv6_network_counts_as_one_address(self):
+        for n in range(1, 6):  # sempre la stessa connessione, ogni volta con un indirizzo diverso
+            self.wrong_login(1, ip=f'2001:db8:0:1::{n}')
+        good = {'username': 'capo', 'password': 'pw-Test-12345'}
+        for ip, status in (('2001:db8:0:1:aaaa::9', 200), ('2001:db8:0:2::1', 302)):
+            self.assertEqual(self.client.post('/login/', good, REMOTE_ADDR=ip).status_code, status, ip)
+
+    def test_address_used_for_the_limits(self):
+        for ip, counted in (('203.0.113.5', '203.0.113.5'), ('::ffff:203.0.113.5', '203.0.113.5'),
+                            ('2001:db8:0:1:2:3:4:5', '2001:db8:0:1::/64'), ('non-un-indirizzo', 'non-un-indirizzo'), ('', '')):
+            self.assertEqual(accessi.client_ip(RequestFactory().get('/', REMOTE_ADDR=ip)), counted)
 
     def test_many_addresses_against_one_account_raise_the_alert(self):
         with self.assertLogs('accessi', 'WARNING'):

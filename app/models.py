@@ -1,18 +1,20 @@
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
 CRYPTOS = (('btc', 'BTC'), ('eth', 'ETH'), ('dot', 'DOT'), ('ada', 'ADA'))
+# Oltre circa 15 cifre SQLite arrotonda e il numero non si rilegge più: ci si ferma molto prima
+MAX_AMOUNT = Decimal('1000000000')
 
 
 def money_field(**kwargs):
     kwargs.setdefault('default', Decimal('0'))
     return models.DecimalField(
         max_digits=20, decimal_places=5,
-        validators=[MinValueValidator(Decimal('0'))], **kwargs)
+        validators=[MinValueValidator(Decimal('0')), MaxValueValidator(MAX_AMOUNT)], **kwargs)
 
 
 class Wallet(models.Model):
@@ -112,3 +114,12 @@ class AccessAlert(models.Model):
 
     def __str__(self):
         return f'{self.username} da {self.ip}'
+
+
+class Attempt(models.Model):
+    """Invii recenti per limitare gli abusi. L'indirizzo è salvato solo cifrato e si toglie alla scadenza."""
+    key = models.CharField(max_length=64)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['key', 'expires_at'])]

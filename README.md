@@ -47,7 +47,8 @@ La logica degli scambi è tutta in `app/services.py`.
 
 - Chiavi e password stanno solo nelle variabili d'ambiente. Con `DJANGO_DEBUG=0` il sito non parte senza `DJANGO_SECRET_KEY`.
 - Nel database le password sono solo hash (PBKDF2): nessuno può leggerle, nemmeno chi gestisce il sito.
-- Dopo 5 password sbagliate in 15 minuti l'indirizzo viene bloccato. Dal sesto tentativo parte un avviso: lo vedono il titolare dell'account al prossimo accesso e l'amministrazione, e arriva per email se è configurata.
+- Dopo 5 password sbagliate in 15 minuti l'indirizzo viene bloccato (per IPv6 l'intera rete /64). Dal sesto tentativo parte un avviso: lo vedono il titolare dell'account al prossimo accesso e l'amministrazione, e arriva per email se è configurata.
+- Limiti contro gli abusi, validi per tutti i processi del sito: 50 ordini aperti per utente, 60 ordini ogni 10 minuti, 10 registrazioni l'ora; prezzi, quantità e saldi fino a un miliardo.
 - L'amministrazione risponde solo all'indirizzo scelto con `ADMIN_PATH`; tutte le pagine riservate danno «pagina non trovata» a chi non è autorizzato.
 - Ognuno vede soltanto i propri ordini e scambi, e gli ordini riservati a lui. Il mercato mostra solo prezzi e quantità totali, senza nomi.
 - Dietro un proxy imposta `BEHIND_PROXY=1`, altrimenti tutti i visitatori sembrano avere lo stesso indirizzo.
