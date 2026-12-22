@@ -1,5 +1,4 @@
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -9,34 +8,29 @@ from django.views.decorators.http import require_POST
 
 from .forms import OrderForm, RegisterForm, WalletForm
 from .models import CRYPTOS, Order, Trade, Wallet
-from .security import blocked, record
-from .services import OrderError, available, cancel_order, last_prices, market_summary, place_order
+from .security import blocked, record, staff_only
+from .services import OrderError, available, cancel_order, last_prices, market_depth, market_summary, place_order
 
 
 def orders(request):
-    book = Order.objects.filter(status=Order.OPEN).select_related('profile', 'reserved_for')
-    visible = Q(reserved_for=None)
-    if request.user.is_authenticated:
-        visible |= Q(reserved_for=request.user) | Q(profile=request.user)
+    if not request.user.is_authenticated:
+        return render(request, 'app/welcome.html', {'market': market_summary()})
     selected = request.GET.get('crypto')
-    if selected in dict(CRYPTOS):
-        book = book.filter(crypto=selected)
-    else:
+    if selected not in dict(CRYPTOS):
         selected = ''
-    book = book.filter(visible)
+    mine = Order.objects.visible_to(request.user).filter(status=Order.OPEN).select_related('profile', 'reserved_for')
+    if selected:
+        mine = mine.filter(crypto=selected)
     return render(request, 'app/orders.html', {
-        'market': market_summary(), 'cryptos': CRYPTOS, 'selected': selected,
-        'sides': [('Vendite', book.filter(choice=Order.SELL).order_by('crypto', 'price', 'datetime')),
-                  ('Acquisti', book.filter(choice=Order.BUY).order_by('crypto', '-price', 'datetime'))]})
+        'market': market_summary(), 'cryptos': CRYPTOS, 'selected': selected, 'orders': mine,
+        'depth': market_depth(selected)})
 
 
 @login_required
 def orders_executed(request):
     trades = (Trade.objects.filter(Q(buy__profile=request.user) | Q(sell__profile=request.user))
-              .select_related('buy__profile', 'sell__profile'))
-    rows = [{'trade': t, 'bought': t.buy.profile_id == request.user.pk,
-             'other': t.sell.profile if t.buy.profile_id == request.user.pk else t.buy.profile}
-            for t in trades]
+              .select_related('buy'))
+    rows = [{'trade': t, 'bought': t.buy.profile_id == request.user.pk} for t in trades]
     return render(request, 'app/orders_executed.html', {
         'rows': rows, 'orders': Order.objects.filter(profile=request.user)[:50]})
 
@@ -133,7 +127,7 @@ def register(request):
     return render(request, 'app/form.html', {'form': form, 'title': 'Registrati', 'button': 'Crea account'})
 
 
-@staff_member_required
+@staff_only
 def profit_or_loss(request):
     """Administrator report: executed trades of every user."""
     rows = []

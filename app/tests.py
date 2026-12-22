@@ -1,13 +1,18 @@
+import os
 import random
+import subprocess
+import sys
 from decimal import Decimal as D
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.cache import cache
-from django.db import IntegrityError
-from django.test import TestCase
+from django.db import IntegrityError, connection
+from django.test import TestCase, override_settings
 
-from .models import Order, Trade, Wallet
+from .models import AccessAlert, FailedLogin, Order, Trade, Wallet
 from .services import OrderError, available, cancel_order, market_summary, place_order
 
 
@@ -114,7 +119,34 @@ class ExchangeTests(TestCase):
         self.order(self.a, 'sell')
         for url in ('/', '/wallet', '/order/new/', '/orders_executed'):
             self.assertEqual(self.client.get(url).status_code, 200, url)
-        self.assertEqual(self.client.get('/profit_or_loss').status_code, 302)
+        self.assertEqual(self.client.get('/profit_or_loss').status_code, 404)
+
+    def test_everyone_sees_only_their_own_orders(self):
+        for user, name in ((self.a, 'alessandra'), (self.b, 'benedetto'), (self.c, 'carmelina')):
+            User.objects.filter(pk=user.pk).update(username=name)
+        mine = self.order(self.a, 'sell', price='77', qty='0.4')
+        self.order(self.b, 'sell', price='88', qty='0.3', reserved_for=self.c)
+        self.order(self.b, 'buy', price='77', qty='0.1')
+        urls = ('/', '/?crypto=btc', '/orders_executed', '/wallet', '/tutorial')
+
+        def everything():
+            return ''.join(self.client.get(url, follow=True).content.decode() for url in urls)
+        page = everything()  # visitatore: né ordini né nomi
+        for text in ('alessandra', 'benedetto', '88,00', 'I tuoi ordini'):
+            self.assertNotIn(text, page)
+        self.client.force_login(self.c)
+        page = everything()  # vede il totale in vendita e l'ordine riservato a lei, non chi vende a 77
+        self.assertNotIn('alessandra', page)
+        self.assertIn('a te da benedetto', page)
+        self.assertNotContains(self.client.get('/'), f'/order/{mine.pk}/cancel/')
+        self.client.post(f'/order/{mine.pk}/cancel/')
+        mine.refresh_from_db()
+        self.assertEqual(mine.status, Order.OPEN)
+        self.client.force_login(self.a)
+        page = everything()  # la controparte dello scambio resta anonima
+        self.assertIn('Vendita', page)
+        self.assertNotIn('benedetto', page)
+        self.assertNotIn('88,00', page)
 
     def test_order_from_the_website(self):
         self.order(self.a, 'sell', qty='1', price='100')
@@ -125,7 +157,7 @@ class ExchangeTests(TestCase):
         self.assertContains(self.client.get('/orders_executed'), 'Acquisto')
         self.assertContains(self.client.get('/wallet'), '1.200,00 €')
         self.assertContains(self.client.post('/order/new/', {**data, 'quantity': '99'}), 'insufficienti')
-        self.assertContains(self.client.get('/?crypto=btc'), 'Vendite')
+        self.assertContains(self.client.get('/?crypto=btc'), 'In acquisto')
 
 class SecurityTests(TestCase):
     def setUp(self):
@@ -134,7 +166,7 @@ class SecurityTests(TestCase):
         User.objects.create_superuser('capo', password='pw-Test-12345')
 
     def test_wrong_passwords_block_every_login_page(self):
-        for n in range(10):
+        for n in range(5):
             self.client.post('/login/' if n % 2 else '/admin/login/', {'username': 'capo', 'password': 'no'})
         good = {'username': 'capo', 'password': 'pw-Test-12345'}
         self.assertContains(self.client.post('/login/', good), 'Troppi tentativi')
@@ -155,3 +187,59 @@ class SecurityTests(TestCase):
 
     def test_headers(self):
         self.assertIn("default-src 'self'", self.client.get('/')['Content-Security-Policy'])
+
+    def fail(self, times, username='capo', ip='203.0.113.9'):
+        for _ in range(times):
+            self.client.post('/login/', {'username': username, 'password': 'PasswordProvata!'}, REMOTE_ADDR=ip)
+
+    def test_alert_only_after_more_than_five_attempts(self):
+        with self.assertNoLogs('accessi', 'WARNING'):
+            self.fail(5)
+        self.assertFalse(AccessAlert.objects.exists())
+        with self.assertLogs('accessi', 'WARNING') as log:
+            self.fail(1)
+        self.assertIn('203.0.113.9', log.output[0])
+        with self.assertNoLogs('accessi', 'WARNING'):
+            self.fail(80)  # un solo avviso, e il database non si riempie
+        self.assertEqual((AccessAlert.objects.count(), FailedLogin.objects.count()), (1, 50))
+        page = self.client.post('/login/', {'username': 'capo', 'password': 'pw-Test-12345'}, follow=True)
+        self.assertContains(page, 'Attenzione: più di 5 tentativi')
+        self.client.post('/logout/')
+        page = self.client.post('/login/', {'username': 'capo', 'password': 'pw-Test-12345'}, follow=True)
+        self.assertNotContains(page, 'Attenzione: più di 5 tentativi')
+
+    def test_many_addresses_against_one_account_raise_the_alert(self):
+        with self.assertLogs('accessi', 'WARNING'):
+            for n in range(6):
+                self.fail(1, ip=f'198.51.100.{n}')
+        self.assertEqual(AccessAlert.objects.get().username, 'capo')
+
+    @override_settings(EMAIL_HOST='posta.example.com', ALERT_EMAIL='gestore@example.com')
+    def test_alert_is_sent_by_email(self):
+        User.objects.filter(username='capo').update(email='titolare@example.com')
+        with self.assertLogs('accessi', 'WARNING'):
+            self.fail(6)
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['gestore@example.com', 'titolare@example.com'])
+        with self.assertLogs('accessi', 'WARNING'), patch('app.accessi.send_mail', side_effect=OSError):
+            self.fail(6, ip='192.0.2.1')  # la posta che non risponde non blocca il sito
+
+    def test_passwords_are_stored_only_as_hashes(self):
+        self.client.post('/register/', {'username': 'nuovo', 'email': 'n@example.com',
+                                        'password1': 'Segreta-98765', 'password2': 'Segreta-98765'})
+        self.fail(1, username='nuovo')
+        self.assertTrue(User.objects.get(username='nuovo').password.startswith('pbkdf2_sha256$'))
+        dump = '\n'.join(connection.connection.iterdump())
+        self.assertIn('nuovo', dump)
+        for secret in ('Segreta-98765', 'PasswordProvata!', 'pw-Test-12345'):
+            self.assertNotIn(secret, dump)
+
+    def test_admin_exists_only_at_the_chosen_address(self):
+        self.assertEqual(settings.ADMIN_PATH, 'admin')  # predefinito durante lo sviluppo
+        code = ("import django, os; django.setup(); from django.test import Client; "
+                "print(*[Client().get(p, secure=True).status_code for p in ('/admin/login/', '/x7k2-uffici/login/')])")
+        env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'exchange.settings', 'DJANGO_DEBUG': '0', 'DJANGO_SECRET_KEY': 'x' * 60,
+               'DJANGO_ALLOWED_HOSTS': 'testserver', 'ADMIN_PATH': ''}
+        for path, expected in (('', '404 404'), ('/x7k2-uffici/', '404 200')):
+            env['ADMIN_PATH'] = path
+            done = subprocess.run([sys.executable, '-W', 'ignore', '-c', code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True)
+            self.assertEqual(done.stdout.strip(), expected, done.stderr[-600:])

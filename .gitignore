@@ -5,3 +5,8 @@ myvenv/
 .idea/
 db.sqlite3
 staticfiles/
+
+# Chiavi e dati: mai nel repository
+.env
+*.sqlite3
+*.sqlite3-*

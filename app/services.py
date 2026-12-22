@@ -130,6 +130,18 @@ def market_summary():
     return rows
 
 
+def market_depth(crypto=''):
+    """Quantità in vendita e in acquisto a ogni prezzo: mai chi ha fatto gli ordini, né quando o quanti sono."""
+    book = Order.objects.filter(status=Order.OPEN, reserved_for=None)
+    if crypto:
+        book = book.filter(crypto=crypto)
+    levels = book.order_by().values('crypto', 'choice', 'price').annotate(total=Sum(F('quantity') - F('filled')))
+    labels = dict(CRYPTOS)
+    rows = [{**level, 'label': labels[level['crypto']]} for level in levels]
+    return [('In vendita', sorted((r for r in rows if r['choice'] == Order.SELL), key=lambda r: (r['crypto'], r['price']))),
+            ('In acquisto', sorted((r for r in rows if r['choice'] == Order.BUY), key=lambda r: (r['crypto'], -r['price'])))]
+
+
 def sparkline(prices, width=120, height=32):
     """Points for an SVG polyline; empty when there is no trend to draw."""
     if len(prices) < 2:

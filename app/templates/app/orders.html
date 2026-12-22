@@ -15,20 +15,28 @@
 <div class="tabs"><a href="{% url 'orders' %}"{% if not selected %} class="on"{% endif %}>Tutte</a>
 {% for code, label in cryptos %}<a href="?crypto={{ code }}"{% if selected == code %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</div>
 
-{% for title, orders in sides %}
-<section class="card scroll"><h2>{{ title }}</h2>
+<section class="card scroll"><h2>I tuoi ordini aperti</h2>
 {% if orders %}<table>
-<thead><tr><th>Crypto</th><th class="num">Prezzo unitario</th><th class="num">Quantità rimasta</th><th>Eseguito</th><th>Utente</th><th>Data</th><th></th></tr></thead>
+<thead><tr><th>Tipo</th><th>Crypto</th><th class="num">Prezzo unitario</th><th class="num">Quantità rimasta</th><th>Eseguito</th><th>Riservato</th><th>Data</th><th></th></tr></thead>
 <tbody>{% for o in orders %}<tr>
-  <td>{{ o.get_crypto_display }}</td>
-  <td class="num {{ o.choice }}">{{ o.price|amount:2 }} €</td>
+  <td class="{{ o.choice }}">{{ o.get_choice_display }}</td><td>{{ o.get_crypto_display }}</td>
+  <td class="num">{{ o.price|amount:2 }} €</td>
   <td class="num">{{ o.remaining|amount }}</td>
   <td>{{ o.filled_percent }}%</td>
-  <td>{{ o.profile }}{% if o.reserved_for %} <span class="muted">→ {{ o.reserved_for }}</span>{% endif %}</td>
+  <td>{% if o.profile_id != user.pk %}a te da {{ o.profile }}{% elif o.reserved_for %}a {{ o.reserved_for }}{% else %}—{% endif %}</td>
   <td>{{ o.datetime|date:'d/m/Y H:i' }}</td>
-  <td>{% if o.profile == user %}<form method="post" action="{% url 'order_cancel' o.pk %}">{% csrf_token %}<button class="link">Annulla</button></form>{% endif %}</td>
+  <td>{% if o.profile_id == user.pk %}<form method="post" action="{% url 'order_cancel' o.pk %}">{% csrf_token %}<button class="link">Annulla</button></form>{% endif %}</td>
 </tr>{% endfor %}</tbody>
 </table>{% else %}<p class="muted">Nessun ordine aperto.</p>{% endif %}
 </section>
+
+{% for title, levels in depth %}
+<section class="card scroll"><h2>{{ title }}</h2>
+{% if levels %}<table>
+<thead><tr><th>Crypto</th><th class="num">Prezzo unitario</th><th class="num">Quantità totale</th></tr></thead>
+<tbody>{% for level in levels %}<tr><td>{{ level.label }}</td><td class="num {{ level.choice }}">{{ level.price|amount:2 }} €</td><td class="num">{{ level.total|amount }}</td></tr>{% endfor %}</tbody>
+</table>{% else %}<p class="muted">Niente al momento.</p>{% endif %}
+</section>
 {% endfor %}
+<p class="muted">Il mercato mostra solo le quantità totali: nessuno vede gli ordini degli altri.</p>
 {% endblock %}

@@ -1,0 +1,14 @@
+{% extends 'app/base.html' %}
+{% load amounts %}
+{% block content %}
+<section class="card scroll"><h2>Mercato</h2>
+<table>
+<thead><tr><th>Crypto</th><th class="num">Ultimo prezzo</th><th>Andamento</th></tr></thead>
+<tbody>{% for row in market %}<tr>
+  <td><strong>{{ row.label }}</strong></td>
+  <td class="num">{% if row.last is not None %}{{ row.last|amount:2 }} €{% else %}—{% endif %}</td>
+  <td>{% if row.line %}<svg class="spark" viewBox="0 0 120 32" role="img" aria-label="Ultimi scambi {{ row.label }}"><polyline points="{{ row.line }}"/></svg>{% else %}<span class="muted">pochi scambi</span>{% endif %}</td>
+</tr>{% endfor %}</tbody></table></section>
+<div class="card"><p>Ordini, portafoglio e scambi sono visibili solo a chi li ha fatti.</p>
+<p><a href="{% url 'login' %}">Accedi</a> oppure <a href="{% url 'register' %}">registrati</a> per usare l'exchange.</p></div>
+{% endblock %}

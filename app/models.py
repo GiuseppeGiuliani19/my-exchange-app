@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 CRYPTOS = (('btc', 'BTC'), ('eth', 'ETH'), ('dot', 'DOT'), ('ada', 'ADA'))
 
@@ -27,6 +28,12 @@ class Wallet(models.Model):
         return f'Wallet di {self.profile}'
 
 
+class OrderQuerySet(models.QuerySet):
+    def visible_to(self, user):
+        """Gli ordini di un utente e quelli che altri hanno riservato a lui. Le pagine usano solo questo filtro."""
+        return self.filter(models.Q(profile=user) | models.Q(reserved_for=user))
+
+
 class Order(models.Model):
     BUY, SELL = 'buy', 'sell'
     OPEN, EXECUTED, CANCELLED = 'open', 'executed', 'cancelled'
@@ -46,6 +53,8 @@ class Order(models.Model):
     status = models.CharField(
         max_length=10, default=OPEN,
         choices=((OPEN, 'Aperto'), (EXECUTED, 'Eseguito'), (CANCELLED, 'Annullato')))
+
+    objects = OrderQuerySet.as_manager()
 
     class Meta:
         ordering = ('-datetime', '-pk')
@@ -78,3 +87,28 @@ class Trade(models.Model):
 
     def __str__(self):
         return f'{self.quantity} {self.crypto} @ {self.price} €'
+
+
+class FailedLogin(models.Model):
+    """Accessi falliti degli ultimi 30 giorni. La password provata non si salva mai."""
+    ip = models.CharField('indirizzo', max_length=45)
+    username = models.CharField('nome utente', max_length=150)
+    created_at = models.DateTimeField('quando', default=timezone.now, db_index=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['ip', 'created_at']), models.Index(fields=['username', 'created_at'])]
+
+
+class AccessAlert(models.Model):
+    """Più di 5 tentativi falliti di fila."""
+    ip = models.CharField('indirizzo', max_length=45)
+    username = models.CharField('nome utente', max_length=150)
+    created_at = models.DateTimeField('quando', default=timezone.now)
+    seen = models.BooleanField('visto dal titolare', default=False)
+
+    class Meta:
+        ordering = ('-created_at', '-pk')
+        verbose_name, verbose_name_plural = 'avviso di accesso', 'avvisi di accesso'
+
+    def __str__(self):
+        return f'{self.username} da {self.ip}'

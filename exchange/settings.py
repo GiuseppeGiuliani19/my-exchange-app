@@ -96,7 +96,7 @@ DATABASES = {
 
 
 
-AUTHENTICATION_BACKENDS = ['app.security.ThrottledLogin', 'django.contrib.auth.backends.ModelBackend']
+AUTHENTICATION_BACKENDS = ['app.accessi.ThrottledLogin', 'django.contrib.auth.backends.ModelBackend']
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -145,3 +145,19 @@ if CSRF_TRUSTED_ORIGINS:
 
 # Dietro un proxy (nginx, Render, ...) l'indirizzo del visitatore arriva in X-Forwarded-For
 BEHIND_PROXY = os.environ.get('BEHIND_PROXY', '0') == '1'
+
+# Indirizzo dell'amministrazione, scelto da chi pubblica il sito: senza ADMIN_PATH in produzione non esiste
+ADMIN_PATH = os.environ.get('ADMIN_PATH', 'admin' if DEBUG else '').strip('/')
+# Chi riceve per email gli avvisi sui tentativi di accesso
+ALERT_EMAIL = os.environ.get('ALERT_EMAIL', '')
+
+os.umask(0o077)  # database e file creati dal sito leggibili solo dal suo utente
+
+# Senza EMAIL_HOST gli avvisi restano nel sito e nel registro, senza email
+EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.environ.get('EMAIL_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_PASSWORD', '')
+EMAIL_USE_TLS, EMAIL_USE_SSL = EMAIL_PORT == 587, EMAIL_PORT == 465
+EMAIL_TIMEOUT = 8
+DEFAULT_FROM_EMAIL = os.environ.get('EMAIL_FROM', EMAIL_HOST_USER or 'webmaster@localhost')

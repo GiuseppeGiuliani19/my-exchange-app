@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Order, Trade, Wallet
+from .models import AccessAlert, Order, Trade, Wallet
 
 
 @admin.register(Order)
@@ -24,3 +24,15 @@ class TradeAdmin(admin.ModelAdmin):
 
 
 admin.site.register(Wallet)
+
+
+@admin.register(AccessAlert)
+class AccessAlertAdmin(admin.ModelAdmin):
+    list_display = ('created_at', 'username', 'ip', 'seen')
+    search_fields = ('username', 'ip')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
