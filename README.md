@@ -35,3 +35,10 @@ gunicorn exchange.wsgi
 ```
 
 La logica degli scambi è tutta in `app/services.py`.
+
+## Sicurezza
+
+- Chiavi e password stanno solo nelle variabili d'ambiente. Con `DJANGO_DEBUG=0` il sito non parte senza `DJANGO_SECRET_KEY`.
+- Dopo 10 password sbagliate in 15 minuti l'indirizzo viene bloccato, anche su `/admin/`. Il conteggio è in memoria: con più processi gunicorn vale per ogni processo, quindi in quel caso configura una cache condivisa (`CACHES`).
+- Dietro un proxy imposta `BEHIND_PROXY=1`, altrimenti tutti i visitatori sembrano avere lo stesso indirizzo.
+- Il file `db.sqlite3` non va nel repository né in una cartella servita dal sito.

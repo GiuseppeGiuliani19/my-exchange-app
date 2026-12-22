@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
@@ -8,6 +9,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import OrderForm, RegisterForm, WalletForm
 from .models import CRYPTOS, Order, Trade, Wallet
+from .security import blocked, record
 from .services import OrderError, available, cancel_order, last_prices, market_summary, place_order
 
 
@@ -97,8 +99,13 @@ def wallet_new(request):
     if request.method == 'POST' and form.is_valid():
         new = form.save(commit=False)
         new.profile = request.user
-        new.save()
-        messages.success(request, 'Portafoglio creato.')
+        try:
+            with transaction.atomic():
+                new.save()
+        except IntegrityError:  # doppio clic: il portafoglio esiste già
+            messages.error(request, 'Hai già un portafoglio.')
+        else:
+            messages.success(request, 'Portafoglio creato.')
         return redirect('wallet')
     return render(request, 'app/form.html', {
         'form': form, 'title': 'Nuovo portafoglio', 'button': 'Salva',
@@ -111,10 +118,18 @@ def tutorial(request):
 
 def register(request):
     form = RegisterForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
-        form.save()
-        messages.success(request, 'Registrazione completata, ora accedi.')
-        return redirect('login')
+    if request.method == 'POST' and blocked(request, 'register', 10):
+        form.add_error(None, 'Troppe registrazioni da questo indirizzo: riprova più tardi.')
+    elif request.method == 'POST' and form.is_valid():
+        try:
+            with transaction.atomic():
+                form.save()
+        except IntegrityError:  # lo stesso nome inviato due volte nello stesso istante
+            form.add_error('username', 'Questo nome utente è già in uso.')
+        else:
+            record(request, 'register', 60 * 60)
+            messages.success(request, 'Registrazione completata, ora accedi.')
+            return redirect('login')
     return render(request, 'app/form.html', {'form': form, 'title': 'Registrati', 'button': 'Crea account'})
 
 

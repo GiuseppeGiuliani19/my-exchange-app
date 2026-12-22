@@ -1,7 +1,10 @@
 import random
 from decimal import Decimal as D
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.db import IntegrityError
 from django.test import TestCase
 
 from .models import Order, Trade, Wallet
@@ -123,3 +126,32 @@ class ExchangeTests(TestCase):
         self.assertContains(self.client.get('/wallet'), '1.200,00 €')
         self.assertContains(self.client.post('/order/new/', {**data, 'quantity': '99'}), 'insufficienti')
         self.assertContains(self.client.get('/?crypto=btc'), 'Vendite')
+
+class SecurityTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        User.objects.create_superuser('capo', password='pw-Test-12345')
+
+    def test_wrong_passwords_block_every_login_page(self):
+        for n in range(10):
+            self.client.post('/login/' if n % 2 else '/admin/login/', {'username': 'capo', 'password': 'no'})
+        good = {'username': 'capo', 'password': 'pw-Test-12345'}
+        self.assertContains(self.client.post('/login/', good), 'Troppi tentativi')
+        self.client.post('/admin/login/', good)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(self.client.post('/login/', good, REMOTE_ADDR='203.0.113.5').status_code, 302)
+
+    def test_registrations_are_limited(self):
+        for n in range(12):
+            self.client.post('/register/', {'username': f'utente{n}', 'email': f'u{n}@example.com',
+                                            'password1': 'pw-Test-12345', 'password2': 'pw-Test-12345'})
+        self.assertEqual(User.objects.count(), 11)
+
+    def test_same_username_at_the_same_time(self):
+        data = {'username': 'stesso', 'email': 'a@example.com', 'password1': 'pw-Test-12345', 'password2': 'pw-Test-12345'}
+        with patch('app.views.RegisterForm.save', side_effect=IntegrityError):
+            self.assertContains(self.client.post('/register/', data), 'già in uso')
+
+    def test_headers(self):
+        self.assertIn("default-src 'self'", self.client.get('/')['Content-Security-Policy'])
