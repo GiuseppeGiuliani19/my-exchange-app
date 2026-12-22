@@ -1,18 +1,22 @@
 {% extends 'app/base.html' %}
+{% load amounts %}
 {% block content %}
-                <h1>Ordini chiusi: </h1>
-                {% for order in orders_executed %}
-                    <div class="order">
-                    <p>user: {{ order.profile }}</p>
-                    <p>datetime: {{ order.datetime }}</p>
-                    <p>price: {{ order.price }} &euro;</p>
-                    <p>quantity: {{ order.quantity }}</p>
-                    <p>choice: {{ order.choice }}</p>
-                    <p>crypto: {{ order.choise_crypto }}</p>
-                    <p>datetime executed: {{order.date_executed}}</p>
-                    <p>prenotation: {{order.prenotation}}</p>
-                    <p>execute: {{ order.order_close }}</p>
-                    <p>profit: {{ order.profit }} &euro;</p>
-                    </div>
-                {% endfor %}
+<section class="card scroll"><h2>I tuoi scambi</h2>
+{% if rows %}<table>
+<thead><tr><th>Tipo</th><th>Crypto</th><th class="num">Quantità</th><th class="num">Prezzo unitario</th><th class="num">Euro</th><th>Con</th><th>Data</th></tr></thead>
+<tbody>{% for r in rows %}<tr>
+<td class="{% if r.bought %}buy{% else %}sell{% endif %}">{% if r.bought %}Acquisto{% else %}Vendita{% endif %}</td>
+<td>{{ r.trade.get_crypto_display }}</td><td class="num">{{ r.trade.quantity|amount }}</td>
+<td class="num">{{ r.trade.price|amount:2 }} €</td>
+<td class="num">{% if r.bought %}−{% else %}+{% endif %}{{ r.trade.total|amount:2 }} €</td>
+<td>{{ r.other }}</td><td>{{ r.trade.datetime|date:'d/m/Y H:i' }}</td></tr>{% endfor %}</tbody>
+</table>{% else %}<p class="muted">Ancora nessuno scambio.</p>{% endif %}
+</section>
+<section class="card scroll"><h2>I tuoi ultimi ordini</h2>
+{% if orders %}<table>
+<thead><tr><th>Tipo</th><th>Crypto</th><th class="num">Quantità</th><th class="num">Prezzo unitario</th><th>Eseguito</th><th>Stato</th></tr></thead>
+<tbody>{% for o in orders %}<tr><td class="{{ o.choice }}">{{ o.get_choice_display }}</td><td>{{ o.get_crypto_display }}</td>
+<td class="num">{{ o.quantity|amount }}</td><td class="num">{{ o.price|amount:2 }} €</td><td>{{ o.filled_percent }}%</td><td>{{ o.get_status_display }}</td></tr>{% endfor %}</tbody>
+</table>{% else %}<p class="muted">Nessun ordine.</p>{% endif %}
+</section>
 {% endblock %}

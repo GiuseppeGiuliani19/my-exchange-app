@@ -1,0 +1,12 @@
+{% extends 'app/base.html' %}
+{% block content %}
+<div class="card"><h2>Come funziona</h2>
+<ol>
+<li>Registrati e accedi.</li>
+<li>Crea il tuo portafoglio con saldi simulati (uno per utente).</li>
+<li>Inserisci un ordine di acquisto o vendita indicando la quantità e il prezzo massimo (o minimo) per una unità.</li>
+<li>L'ordine si abbina subito agli ordini opposti con prezzo compatibile, partendo dal migliore. Si usa il prezzo dell'ordine già presente.</li>
+<li>Se la quantità non basta, l'ordine si esegue in parte e il resto rimane aperto.</li>
+<li>Gli ordini aperti impegnano il saldo finché non li annulli. La parte già scambiata resta valida.</li>
+</ol></div>
+{% endblock %}

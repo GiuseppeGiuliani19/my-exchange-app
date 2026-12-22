@@ -1,21 +1,34 @@
 {% extends 'app/base.html' %}
+{% load amounts %}
 {% block content %}
+<section class="card scroll"><h2>Mercato</h2>
+<table>
+<thead><tr><th>Crypto</th><th class="num">Ultimo prezzo</th><th class="num">Miglior acquisto</th><th class="num">Miglior vendita</th><th>Andamento</th></tr></thead>
+<tbody>{% for row in market %}<tr>
+  <td><strong>{{ row.label }}</strong></td>
+  <td class="num">{% if row.last is not None %}{{ row.last|amount:2 }} €{% else %}—{% endif %}</td>
+  <td class="num buy">{% if row.bid is not None %}{{ row.bid|amount:2 }} €{% else %}—{% endif %}</td>
+  <td class="num sell">{% if row.ask is not None %}{{ row.ask|amount:2 }} €{% else %}—{% endif %}</td>
+  <td>{% if row.line %}<svg class="spark" viewBox="0 0 120 32" role="img" aria-label="Ultimi scambi {{ row.label }}"><polyline points="{{ row.line }}"/></svg>{% else %}<span class="muted">pochi scambi</span>{% endif %}</td>
+</tr>{% endfor %}</tbody></table></section>
 
-                <h1>Ordini aperti: </h1>
-                {% for order in orders %}
-                <div class="order">
-                    <p>numero ordine: {{ forloop.counter }}</p>
-                    <p>user: {{ order.profile }}</p>
-                    <p>datetime: {{ order.datetime }}</p>
-                    <p>price: {{ order.price }} &euro;</p>
-                    <p>quantity: {{ order.quantity }}</p>
-                    <p>choice: {{ order.choice }}</p>
-                    <p>crypto: {{ order.choise_crypto }}</p>
-                    <p>close: {{ order.order_close}}  </p>
-                    <p>prenotation: {{order.prenotation}}</p>
-                    <p>profit: {{ order.profit }}  &euro;</p>
-                </div>
-                {% endfor %}
+<div class="tabs"><a href="{% url 'orders' %}"{% if not selected %} class="on"{% endif %}>Tutte</a>
+{% for code, label in cryptos %}<a href="?crypto={{ code }}"{% if selected == code %} class="on"{% endif %}>{{ label }}</a>{% endfor %}</div>
+
+{% for title, orders in sides %}
+<section class="card scroll"><h2>{{ title }}</h2>
+{% if orders %}<table>
+<thead><tr><th>Crypto</th><th class="num">Prezzo unitario</th><th class="num">Quantità rimasta</th><th>Eseguito</th><th>Utente</th><th>Data</th><th></th></tr></thead>
+<tbody>{% for o in orders %}<tr>
+  <td>{{ o.get_crypto_display }}</td>
+  <td class="num {{ o.choice }}">{{ o.price|amount:2 }} €</td>
+  <td class="num">{{ o.remaining|amount }}</td>
+  <td>{{ o.filled_percent }}%</td>
+  <td>{{ o.profile }}{% if o.reserved_for %} <span class="muted">→ {{ o.reserved_for }}</span>{% endif %}</td>
+  <td>{{ o.datetime|date:'d/m/Y H:i' }}</td>
+  <td>{% if o.profile == user %}<form method="post" action="{% url 'order_cancel' o.pk %}">{% csrf_token %}<button class="link">Annulla</button></form>{% endif %}</td>
+</tr>{% endfor %}</tbody>
+</table>{% else %}<p class="muted">Nessun ordine aperto.</p>{% endif %}
+</section>
+{% endfor %}
 {% endblock %}
-
-
