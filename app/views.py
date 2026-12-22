@@ -1,9 +1,12 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import PasswordChangeView
+from django.contrib.messages.views import SuccessMessageMixin
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse_lazy
 from django.views.decorators.http import require_POST
 
 from .forms import OrderForm, RegisterForm, WalletForm
@@ -145,3 +148,22 @@ def profit_or_loss(request):
                 'quantity': str(trade.quantity), 'profit': str(sign * trade.total),
                 'executed': trade.datetime})
     return JsonResponse(rows, safe=False)
+
+
+class ChangePassword(SuccessMessageMixin, PasswordChangeView):
+    """Con il nostro modello: quello già pronto di Django mostra a tutti l'indirizzo dell'amministrazione."""
+    template_name = 'app/form.html'
+    success_url = reverse_lazy('orders')
+    success_message = 'Password cambiata.'
+    extra_context = {'title': 'Cambia password', 'button': 'Salva'}
+
+    def post(self, request, *args, **kwargs):
+        if blocked(request, 'password', 5):
+            messages.error(request, 'Troppi tentativi: riprova tra 15 minuti.')
+            return redirect('password_change')
+        return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form):
+        if 'old_password' in form.errors:
+            record(self.request, 'password', 15 * 60)
+        return super().form_invalid(form)

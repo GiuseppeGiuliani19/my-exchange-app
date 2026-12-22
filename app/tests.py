@@ -320,6 +320,32 @@ class SecurityTests(TestCase):
             done = subprocess.run([sys.executable, '-W', 'ignore', '-c', code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True)
             self.assertEqual(done.stdout.strip(), expected, done.stderr[-600:])
 
+    def test_no_page_reveals_the_admin_address(self):
+        for path in ('/password_reset/', '/password_reset/done/', '/reset/MQ/abc-def/', '/reset/done/'):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+        self.client.force_login(User.objects.get(username='capo'))
+        page = self.client.get('/password_change/')
+        self.assertContains(page, 'Cambia password')
+        self.assertNotContains(page, 'href="/admin/')
+
+    def change_password(self, old, new='Nuova-98765-pw'):
+        return self.client.post('/password_change/', {'old_password': old, 'new_password1': new, 'new_password2': new}, follow=True)
+
+    def test_change_password(self):
+        self.client.force_login(User.objects.get(username='capo'))
+        self.assertContains(self.change_password('pw-Test-12345'), 'Password cambiata')
+        self.assertIn('_auth_user_id', self.client.session)
+        self.assertTrue(User.objects.get(username='capo').check_password('Nuova-98765-pw'))
+
+    def test_guessing_the_current_password_is_limited(self):
+        self.client.force_login(User.objects.get(username='capo'))
+        for _ in range(6):
+            self.change_password('pw-Test-12345', new='123')  # nuova password troppo debole: non è un tentativo
+        for _ in range(5):
+            self.assertNotContains(self.change_password('sbagliata'), 'Troppi tentativi')
+        self.assertContains(self.change_password('pw-Test-12345'), 'Troppi tentativi')
+        self.assertTrue(User.objects.get(username='capo').check_password('pw-Test-12345'))
+
     def test_right_passwords_are_not_errors(self):
         for _ in range(12):
             self.client.logout()
