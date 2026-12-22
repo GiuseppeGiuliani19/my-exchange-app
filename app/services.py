@@ -1,39 +1,47 @@
 """Matching engine. All balance changes happen here, inside one transaction."""
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 
 from django.db import transaction
-from django.db.models import Q, Sum
-from django.utils import timezone
+from django.db.models import F, Max, Min, Q, Sum
 
-from .models import Order, Wallet
+from .models import CRYPTOS, Order, Trade, Wallet
+
+STEP = Decimal('0.00001')
+MIN_TOTAL = Decimal('0.01')
 
 
 class OrderError(Exception):
     pass
 
 
+def cost(price, quantity, rounding=ROUND_DOWN):
+    return (price * quantity).quantize(STEP, rounding=rounding)
+
+
 def available(wallet, asset):
     """Balance not already committed to open orders. `asset` is 'fiat' or a crypto."""
     open_orders = Order.objects.filter(profile=wallet.profile, status=Order.OPEN)
     if asset == 'fiat':
-        reserved = open_orders.filter(choice=Order.BUY).aggregate(t=Sum('price'))['t']
+        # Rounded up here and down when trading, so partial fills never exceed the reserve.
+        reserved = sum((cost(o.price, o.remaining, ROUND_UP) for o in open_orders.filter(choice=Order.BUY)),
+                       Decimal('0'))
     else:
-        reserved = open_orders.filter(choice=Order.SELL, crypto=asset).aggregate(t=Sum('quantity'))['t']
-    return getattr(wallet, f'{asset}_budget') - (reserved or Decimal('0'))
+        reserved = open_orders.filter(choice=Order.SELL, crypto=asset).aggregate(
+            t=Sum(F('quantity') - F('filled')))['t'] or Decimal('0')
+    return getattr(wallet, f'{asset}_budget') - reserved
 
 
-def _find_match(order):
-    """Oldest best-priced opposite order for the same crypto and quantity (no partial fills)."""
-    candidates = Order.objects.select_for_update().filter(
-        status=Order.OPEN, crypto=order.crypto, quantity=order.quantity,
+def _candidates(order):
+    """Opposite orders that can match, best price first, then oldest."""
+    found = Order.objects.select_for_update().filter(
+        status=Order.OPEN, crypto=order.crypto,
         choice=Order.SELL if order.choice == Order.BUY else Order.BUY,
-    ).exclude(profile=order.profile).filter(
-        Q(reserved_for=None) | Q(reserved_for=order.profile))
+    ).exclude(profile=order.profile).filter(Q(reserved_for=None) | Q(reserved_for=order.profile))
     if order.reserved_for_id:
-        candidates = candidates.filter(profile=order.reserved_for)
+        found = found.filter(profile=order.reserved_for)
     if order.choice == Order.BUY:
-        return candidates.filter(price__lte=order.price).order_by('price', 'datetime').first()
-    return candidates.filter(price__gte=order.price).order_by('-price', 'datetime').first()
+        return found.filter(price__lte=order.price).order_by('price', 'datetime', 'pk')
+    return found.filter(price__gte=order.price).order_by('-price', 'datetime', 'pk')
 
 
 @transaction.atomic
@@ -44,9 +52,11 @@ def place_order(user, *, choice, crypto, quantity, price, reserved_for=None):
         raise OrderError('Prima di fare un ordine devi creare un portafoglio.')
     if quantity <= 0 or price <= 0:
         raise OrderError('Prezzo e quantità devono essere maggiori di zero.')
+    if cost(price, quantity) < MIN_TOTAL:
+        raise OrderError('Il valore dell\'ordine deve essere di almeno 1 centesimo.')
     if reserved_for == user:
         raise OrderError('Non puoi riservare un ordine a te stesso.')
-    if choice == Order.BUY and price > available(wallet, 'fiat'):
+    if choice == Order.BUY and cost(price, quantity, ROUND_UP) > available(wallet, 'fiat'):
         raise OrderError('Fondi in euro insufficienti (considera anche gli ordini aperti).')
     if choice == Order.SELL and quantity > available(wallet, crypto):
         raise OrderError(f'Non possiedi abbastanza {crypto.upper()} (considera anche gli ordini aperti).')
@@ -54,33 +64,80 @@ def place_order(user, *, choice, crypto, quantity, price, reserved_for=None):
     order = Order.objects.create(
         profile=user, choice=choice, crypto=crypto, quantity=quantity,
         price=price, reserved_for=reserved_for)
-    other = _find_match(order)
-    if other:
-        _execute(order, other)
+    for other in _candidates(order):
+        _trade(order, other)
+        if order.status != Order.OPEN:
+            break
     return order
 
 
-def _execute(new, resting):
+def _trade(new, resting):
+    """Exchange as much as both orders allow, at the price already in the book."""
     buy, sell = (new, resting) if new.choice == Order.BUY else (resting, new)
     wallets = {w.profile_id: w for w in Wallet.objects.select_for_update().filter(
         profile_id__in=[buy.profile_id, sell.profile_id])}
+    if len(wallets) < 2:
+        return
     buyer, seller = wallets[buy.profile_id], wallets[sell.profile_id]
-    total = resting.price  # trade at the price already in the book
+    quantity = min(new.remaining, resting.remaining)
+    total = cost(resting.price, quantity)
     field = f'{new.crypto}_budget'
     # Balances may have been edited (admin) since the resting order was placed.
-    if buyer.fiat_budget < total or getattr(seller, field) < new.quantity:
+    if buyer.fiat_budget < total or getattr(seller, field) < quantity:
         return
     buyer.fiat_budget -= total
     seller.fiat_budget += total
-    setattr(buyer, field, getattr(buyer, field) + new.quantity)
-    setattr(seller, field, getattr(seller, field) - new.quantity)
+    setattr(buyer, field, getattr(buyer, field) + quantity)
+    setattr(seller, field, getattr(seller, field) - quantity)
     buyer.save()
     seller.save()
-    now = timezone.now()
-    for order, profit in ((buy, -total), (sell, total)):
-        order.status, order.profit, order.date_executed = Order.EXECUTED, profit, now
+    for order in (buy, sell):
+        order.filled += quantity
+        if order.remaining == 0:
+            order.status = Order.EXECUTED
         order.save()
+    Trade.objects.create(buy=buy, sell=sell, crypto=new.crypto, price=resting.price,
+                         quantity=quantity, total=total)
 
 
 def cancel_order(user, pk):
+    """The part already exchanged stays valid: only the remainder is cancelled."""
     return Order.objects.filter(pk=pk, profile=user, status=Order.OPEN).update(status=Order.CANCELLED)
+
+
+def last_prices():
+    prices = {}
+    for crypto, _ in CRYPTOS:
+        trade = Trade.objects.filter(crypto=crypto).first()
+        if trade:
+            prices[crypto] = trade.price
+    return prices
+
+
+def market_summary():
+    """Best offers and recent price line for each crypto; private orders are left out."""
+    public = Order.objects.filter(status=Order.OPEN, reserved_for=None)
+    last, rows = last_prices(), []
+    for crypto, label in CRYPTOS:
+        book = public.filter(crypto=crypto)
+        history = [t.price for t in Trade.objects.filter(crypto=crypto)[:30]][::-1]
+        rows.append({
+            'label': label, 'last': last.get(crypto),
+            'bid': book.filter(choice=Order.BUY).aggregate(v=Max('price'))['v'],
+            'ask': book.filter(choice=Order.SELL).aggregate(v=Min('price'))['v'],
+            'line': sparkline(history),
+        })
+    return rows
+
+
+def sparkline(prices, width=120, height=32):
+    """Points for an SVG polyline; empty when there is no trend to draw."""
+    if len(prices) < 2:
+        return ''
+    low, high = min(prices), max(prices)
+    if low == high:  # flat line in the middle
+        return f'0,{height / 2} {width},{height / 2}'
+    span = high - low
+    return ' '.join(
+        f'{i * width / (len(prices) - 1):.1f},{float((high - p) / span) * (height - 4) + 2:.1f}'
+        for i, p in enumerate(prices))

@@ -1,8 +1,13 @@
 {% extends 'app/base.html' %}
+{% load amounts %}
 {% block content %}
-<div class="card scroll"><h2>Il tuo portafoglio</h2>
-{% if wallet %}<table><tr><th>Valuta</th><th>Saldo</th><th>Disponibile</th></tr>
-{% for name, total, free in rows %}<tr><td>{{ name }}</td><td>{{ total.normalize|floatformat:"-5" }}</td><td>{{ free.normalize|floatformat:"-5" }}</td></tr>{% endfor %}
-</table>{% else %}<p>Non hai ancora un portafoglio. <a href="{% url 'wallet_new' %}">Crealo ora</a>.</p>{% endif %}
-</div>
+<section class="card scroll"><h2>Il tuo portafoglio</h2>
+{% if wallet %}<table>
+<thead><tr><th>Valuta</th><th class="num">Saldo</th><th class="num">Disponibile</th><th class="num">Valore stimato</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td>{{ r.name }}</td><td class="num">{{ r.balance|amount }}</td><td class="num">{{ r.free|amount }}</td>
+<td class="num">{% if r.value is not None %}{{ r.value|floatformat:"2g" }} €{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+<tfoot><tr><th>Totale</th><td></td><td></td><td class="num"><strong>{{ total|floatformat:"2g" }} €</strong></td></tr></tfoot>
+</table><p class="muted">Il valore usa l'ultimo prezzo scambiato su questo exchange. Una valuta mai scambiata non ha ancora un valore.</p>
+{% else %}<p>Non hai ancora un portafoglio. <a href="{% url 'wallet_new' %}">Crealo ora</a>.</p>{% endif %}
+</section>
 {% endblock %}

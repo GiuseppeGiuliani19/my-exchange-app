@@ -33,9 +33,10 @@ class Order(models.Model):
 
     profile = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='orders')
     datetime = models.DateTimeField(auto_now_add=True)
-    # Total price in euro for the whole quantity.
+    # Limit price in euro for one unit.
     price = money_field()
     quantity = money_field()
+    filled = money_field(editable=False)
     choice = models.CharField(max_length=4, choices=((BUY, 'Compra'), (SELL, 'Vendi')))
     crypto = models.CharField(max_length=3, choices=CRYPTOS)
     # Private order: only this user can match it.
@@ -45,12 +46,35 @@ class Order(models.Model):
     status = models.CharField(
         max_length=10, default=OPEN,
         choices=((OPEN, 'Aperto'), (EXECUTED, 'Eseguito'), (CANCELLED, 'Annullato')))
-    date_executed = models.DateTimeField(null=True, blank=True)
-    # Euro actually moved: negative for the buyer, positive for the seller.
-    profit = models.DecimalField(max_digits=20, decimal_places=5, default=Decimal('0'))
 
     class Meta:
-        ordering = ('-datetime',)
+        ordering = ('-datetime', '-pk')
+        indexes = [models.Index(fields=['status', 'crypto', 'choice', 'price'])]
+
+    @property
+    def remaining(self):
+        return self.quantity - self.filled
+
+    @property
+    def filled_percent(self):
+        return int(self.filled * 100 / self.quantity) if self.quantity else 0
 
     def __str__(self):
         return f'{self.choice} {self.quantity} {self.crypto} @ {self.price} €'
+
+
+class Trade(models.Model):
+    """One exchange between two orders. An order can be filled by several trades."""
+    buy = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='buy_trades')
+    sell = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='sell_trades')
+    crypto = models.CharField(max_length=3, choices=CRYPTOS)
+    price = money_field()
+    quantity = money_field()
+    total = money_field()
+    datetime = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('-datetime', '-pk')
+
+    def __str__(self):
+        return f'{self.quantity} {self.crypto} @ {self.price} €'

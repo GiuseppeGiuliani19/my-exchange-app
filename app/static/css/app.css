@@ -20,3 +20,11 @@ button.link{background:none;color:var(--sell);padding:0}
 .errorlist{color:var(--sell);padding-left:18px}
 .helptext{color:var(--muted);font-size:13px;display:block}
 .muted{color:var(--muted)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.spark{width:120px;height:32px;display:block}
+.spark polyline{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tabs a{padding:6px 14px;border:1px solid var(--line);border-radius:99px;background:var(--card)}
+.tabs a.on{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+h2{margin-top:0}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

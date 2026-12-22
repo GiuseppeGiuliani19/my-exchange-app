@@ -21,7 +21,7 @@ class OrderForm(forms.ModelForm):
         model = Order
         fields = ('choice', 'crypto', 'quantity', 'price')
         labels = {'choice': 'Operazione', 'crypto': 'Criptovaluta',
-                  'quantity': 'Quantità', 'price': 'Prezzo totale (€)'}
+                  'quantity': 'Quantità', 'price': 'Prezzo per unità (€)'}
 
     def clean_private_for(self):
         name = self.cleaned_data['private_for'].strip()

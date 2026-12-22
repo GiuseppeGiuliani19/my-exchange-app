@@ -7,8 +7,8 @@ from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import OrderForm, RegisterForm, WalletForm
-from .models import Order, Wallet
-from .services import OrderError, available, cancel_order, place_order
+from .models import CRYPTOS, Order, Trade, Wallet
+from .services import OrderError, available, cancel_order, last_prices, market_summary, place_order
 
 
 def orders(request):
@@ -16,13 +16,27 @@ def orders(request):
     visible = Q(reserved_for=None)
     if request.user.is_authenticated:
         visible |= Q(reserved_for=request.user) | Q(profile=request.user)
-    return render(request, 'app/orders.html', {'orders': book.filter(visible)})
+    selected = request.GET.get('crypto')
+    if selected in dict(CRYPTOS):
+        book = book.filter(crypto=selected)
+    else:
+        selected = ''
+    book = book.filter(visible)
+    return render(request, 'app/orders.html', {
+        'market': market_summary(), 'cryptos': CRYPTOS, 'selected': selected,
+        'sides': [('Vendite', book.filter(choice=Order.SELL).order_by('crypto', 'price', 'datetime')),
+                  ('Acquisti', book.filter(choice=Order.BUY).order_by('crypto', '-price', 'datetime'))]})
 
 
 @login_required
 def orders_executed(request):
-    mine = Order.objects.filter(profile=request.user, status=Order.EXECUTED)
-    return render(request, 'app/orders_executed.html', {'orders': mine.order_by('-date_executed')})
+    trades = (Trade.objects.filter(Q(buy__profile=request.user) | Q(sell__profile=request.user))
+              .select_related('buy__profile', 'sell__profile'))
+    rows = [{'trade': t, 'bought': t.buy.profile_id == request.user.pk,
+             'other': t.sell.profile if t.buy.profile_id == request.user.pk else t.buy.profile}
+            for t in trades]
+    return render(request, 'app/orders_executed.html', {
+        'rows': rows, 'orders': Order.objects.filter(profile=request.user)[:50]})
 
 
 @login_required
@@ -38,12 +52,17 @@ def order_new(request):
         except OrderError as error:
             form.add_error(None, str(error))
         else:
-            messages.success(request, 'Ordine eseguito!' if order.status == Order.EXECUTED
-                             else 'Ordine inserito: è aperto in attesa di una controparte.')
+            if order.status == Order.EXECUTED:
+                text = 'Ordine eseguito!'
+            elif order.filled:
+                text = f'Eseguito al {order.filled_percent}%: il resto è aperto in attesa di una controparte.'
+            else:
+                text = 'Ordine inserito: è aperto in attesa di una controparte.'
+            messages.success(request, text)
             return redirect('orders')
     return render(request, 'app/form.html', {
         'form': form, 'title': 'Nuovo ordine', 'button': 'Invia ordine',
-        'hint': 'Un ordine si esegue con uno opposto della stessa quantità.'})
+        'hint': 'Il prezzo è per una unità. L\'ordine può essere eseguito anche in più parti.'})
 
 
 @login_required
@@ -57,12 +76,16 @@ def order_cancel(request, pk):
 @login_required
 def wallet(request):
     mine = Wallet.objects.filter(profile=request.user).first()
-    rows = []
+    rows, total = [], 0
     if mine:
+        prices = {'fiat': 1, **last_prices()}
         for asset in ('fiat', 'btc', 'eth', 'dot', 'ada'):
-            rows.append(('EUR' if asset == 'fiat' else asset.upper(),
-                         getattr(mine, f'{asset}_budget'), available(mine, asset)))
-    return render(request, 'app/wallet.html', {'wallet': mine, 'rows': rows})
+            balance = getattr(mine, f'{asset}_budget')
+            value = balance * prices[asset] if asset in prices else None
+            total += value or 0
+            rows.append({'name': 'EUR' if asset == 'fiat' else asset.upper(), 'balance': balance,
+                         'free': available(mine, asset), 'value': value})
+    return render(request, 'app/wallet.html', {'wallet': mine, 'rows': rows, 'total': total})
 
 
 @login_required
@@ -98,9 +121,11 @@ def register(request):
 @staff_member_required
 def profit_or_loss(request):
     """Administrator report: executed trades of every user."""
-    executed = Order.objects.filter(status=Order.EXECUTED).select_related('profile')
-    return JsonResponse([{
-        'user': o.profile.username, 'crypto': o.crypto, 'choice': o.choice,
-        'quantity': str(o.quantity), 'profit': str(o.profit),
-        'executed': o.date_executed,
-    } for o in executed], safe=False)
+    rows = []
+    for trade in Trade.objects.select_related('buy__profile', 'sell__profile'):
+        for order, sign in ((trade.buy, -1), (trade.sell, 1)):
+            rows.append({
+                'user': order.profile.username, 'crypto': trade.crypto, 'choice': order.choice,
+                'quantity': str(trade.quantity), 'profit': str(sign * trade.total),
+                'executed': trade.datetime})
+    return JsonResponse(rows, safe=False)
