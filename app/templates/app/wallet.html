@@ -1,16 +1,8 @@
 {% extends 'app/base.html' %}
-
 {% block content %}
-      <h2>Wallets</h2>
-                     {% for wallet in wallets %}
-                    <div class="wallet">
-                        <h2>user: {{ wallet.profile }}</h2>
-                        <p>fiat budget: {{ wallet.fiat_budget }} &euro;</p>
-                        <p>btc budget: {{ wallet.btc_budget }} btc</p>
-                        <p>eth budget: {{ wallet.eth_budget }} eth</p>
-                        <p>dot budget: {{ wallet.dot_budget }} dot</p>
-                        <p>ada budget: {{ wallet.ada_budget }} ada</p>
-                        <p>created date: {{ wallet.datetime }}</p>
-                    </div>
-                {% endfor %}
+<div class="card scroll"><h2>Il tuo portafoglio</h2>
+{% if wallet %}<table><tr><th>Valuta</th><th>Saldo</th><th>Disponibile</th></tr>
+{% for name, total, free in rows %}<tr><td>{{ name }}</td><td>{{ total.normalize|floatformat:"-5" }}</td><td>{{ free.normalize|floatformat:"-5" }}</td></tr>{% endfor %}
+</table>{% else %}<p>Non hai ancora un portafoglio. <a href="{% url 'wallet_new' %}">Crealo ora</a>.</p>{% endif %}
+</div>
 {% endblock %}

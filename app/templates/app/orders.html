@@ -1,21 +1,14 @@
 {% extends 'app/base.html' %}
 {% block content %}
-
-                <h1>Ordini aperti: </h1>
-                {% for order in orders %}
-                <div class="order">
-                    <p>numero ordine: {{ forloop.counter }}</p>
-                    <p>user: {{ order.profile }}</p>
-                    <p>datetime: {{ order.datetime }}</p>
-                    <p>price: {{ order.price }} &euro;</p>
-                    <p>quantity: {{ order.quantity }}</p>
-                    <p>choice: {{ order.choice }}</p>
-                    <p>crypto: {{ order.choise_crypto }}</p>
-                    <p>close: {{ order.order_close}}  </p>
-                    <p>prenotation: {{order.prenotation}}</p>
-                    <p>profit: {{ order.profit }}  &euro;</p>
-                </div>
-                {% endfor %}
+<div class="card scroll"><h2>Ordini aperti</h2>
+{% if orders %}<table>
+<tr><th>Utente</th><th>Tipo</th><th>Crypto</th><th>Quantità</th><th>Prezzo totale</th><th>Data</th><th></th></tr>
+{% for o in orders %}<tr>
+  <td>{{ o.profile }}{% if o.reserved_for %} <span class="muted">→ {{ o.reserved_for }}</span>{% endif %}</td>
+  <td class="{{ o.choice }}">{{ o.get_choice_display }}</td><td>{{ o.get_crypto_display }}</td>
+  <td>{{ o.quantity.normalize }}</td><td>{{ o.price|floatformat:2 }} €</td><td>{{ o.datetime|date:'d/m/Y H:i' }}</td>
+  <td>{% if o.profile == user %}<form method="post" action="{% url 'order_cancel' o.pk %}">{% csrf_token %}<button class="link">Annulla</button></form>{% endif %}</td>
+</tr>{% endfor %}
+</table>{% else %}<p class="muted">Nessun ordine aperto.</p>{% endif %}
+</div>
 {% endblock %}
-
-

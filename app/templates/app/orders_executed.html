@@ -1,18 +1,10 @@
 {% extends 'app/base.html' %}
 {% block content %}
-                <h1>Ordini chiusi: </h1>
-                {% for order in orders_executed %}
-                    <div class="order">
-                    <p>user: {{ order.profile }}</p>
-                    <p>datetime: {{ order.datetime }}</p>
-                    <p>price: {{ order.price }} &euro;</p>
-                    <p>quantity: {{ order.quantity }}</p>
-                    <p>choice: {{ order.choice }}</p>
-                    <p>crypto: {{ order.choise_crypto }}</p>
-                    <p>datetime executed: {{order.date_executed}}</p>
-                    <p>prenotation: {{order.prenotation}}</p>
-                    <p>execute: {{ order.order_close }}</p>
-                    <p>profit: {{ order.profit }} &euro;</p>
-                    </div>
-                {% endfor %}
+<div class="card scroll"><h2>I tuoi ordini eseguiti</h2>
+{% if orders %}<table>
+<tr><th>Tipo</th><th>Crypto</th><th>Quantità</th><th>Euro</th><th>Eseguito il</th></tr>
+{% for o in orders %}<tr><td class="{{ o.choice }}">{{ o.get_choice_display }}</td><td>{{ o.get_crypto_display }}</td>
+<td>{{ o.quantity.normalize }}</td><td>{{ o.profit|floatformat:2 }} €</td><td>{{ o.date_executed|date:'d/m/Y H:i' }}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Ancora nessun ordine eseguito.</p>{% endif %}
+</div>
 {% endblock %}

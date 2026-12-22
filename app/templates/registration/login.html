@@ -1,16 +1,6 @@
 {% extends 'app/base.html' %}
-
-{% block title %}
-Login Here
-{% endblock %}
-
-{% load crispy_forms_tags %}
-
 {% block content %}
-    <form method="post" class="from-group">
-        {% csrf_token %}
-        {{form|crispy}}
-        <button type="submit" class="btn btn-success">Login</button>
-        <p>Don't have an account? Create one <a id="registrazione"  href="/register">here</a></p>
-    </form>
+<div class="card"><h2>Accedi</h2>
+<form method="post">{% csrf_token %}{{ form.as_p }}<input type="hidden" name="next" value="{{ next }}"><button>Entra</button></form>
+<p>Non hai un account? <a id="registrazione" href="{% url 'register' %}">Registrati</a></p></div>
 {% endblock %}

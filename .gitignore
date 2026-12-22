@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+venv/
+myvenv/
+.idea/
+db.sqlite3
