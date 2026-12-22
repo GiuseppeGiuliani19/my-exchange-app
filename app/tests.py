@@ -188,19 +188,19 @@ class SecurityTests(TestCase):
     def test_headers(self):
         self.assertIn("default-src 'self'", self.client.get('/')['Content-Security-Policy'])
 
-    def fail(self, times, username='capo', ip='203.0.113.9'):
+    def wrong_login(self, times, username='capo', ip='203.0.113.9'):
         for _ in range(times):
             self.client.post('/login/', {'username': username, 'password': 'PasswordProvata!'}, REMOTE_ADDR=ip)
 
     def test_alert_only_after_more_than_five_attempts(self):
         with self.assertNoLogs('accessi', 'WARNING'):
-            self.fail(5)
+            self.wrong_login(5)
         self.assertFalse(AccessAlert.objects.exists())
         with self.assertLogs('accessi', 'WARNING') as log:
-            self.fail(1)
+            self.wrong_login(1)
         self.assertIn('203.0.113.9', log.output[0])
         with self.assertNoLogs('accessi', 'WARNING'):
-            self.fail(80)  # un solo avviso, e il database non si riempie
+            self.wrong_login(80)  # un solo avviso, e il database non si riempie
         self.assertEqual((AccessAlert.objects.count(), FailedLogin.objects.count()), (1, 50))
         page = self.client.post('/login/', {'username': 'capo', 'password': 'pw-Test-12345'}, follow=True)
         self.assertContains(page, 'Attenzione: più di 5 tentativi')
@@ -208,25 +208,31 @@ class SecurityTests(TestCase):
         page = self.client.post('/login/', {'username': 'capo', 'password': 'pw-Test-12345'}, follow=True)
         self.assertNotContains(page, 'Attenzione: più di 5 tentativi')
 
+    def test_typed_names_stay_out_of_the_log(self):
+        with self.assertLogs('accessi', 'WARNING') as log:
+            self.wrong_login(6, username='PasswordScrittaQui!')
+        self.assertIn('203.0.113.9', log.output[0])
+        self.assertNotIn('PasswordScrittaQui!', ''.join(log.output))
+
     def test_many_addresses_against_one_account_raise_the_alert(self):
         with self.assertLogs('accessi', 'WARNING'):
             for n in range(6):
-                self.fail(1, ip=f'198.51.100.{n}')
+                self.wrong_login(1, ip=f'198.51.100.{n}')
         self.assertEqual(AccessAlert.objects.get().username, 'capo')
 
     @override_settings(EMAIL_HOST='posta.example.com', ALERT_EMAIL='gestore@example.com')
     def test_alert_is_sent_by_email(self):
         User.objects.filter(username='capo').update(email='titolare@example.com')
         with self.assertLogs('accessi', 'WARNING'):
-            self.fail(6)
+            self.wrong_login(6)
         self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['gestore@example.com', 'titolare@example.com'])
         with self.assertLogs('accessi', 'WARNING'), patch('app.accessi.send_mail', side_effect=OSError):
-            self.fail(6, ip='192.0.2.1')  # la posta che non risponde non blocca il sito
+            self.wrong_login(6, ip='192.0.2.1')  # la posta che non risponde non blocca il sito
 
     def test_passwords_are_stored_only_as_hashes(self):
         self.client.post('/register/', {'username': 'nuovo', 'email': 'n@example.com',
                                         'password1': 'Segreta-98765', 'password2': 'Segreta-98765'})
-        self.fail(1, username='nuovo')
+        self.wrong_login(1, username='nuovo')
         self.assertTrue(User.objects.get(username='nuovo').password.startswith('pbkdf2_sha256$'))
         dump = '\n'.join(connection.connection.iterdump())
         self.assertIn('nuovo', dump)
