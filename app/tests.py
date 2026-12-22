@@ -243,3 +243,10 @@ class SecurityTests(TestCase):
             env['ADMIN_PATH'] = path
             done = subprocess.run([sys.executable, '-W', 'ignore', '-c', code], env=env, cwd=settings.BASE_DIR, capture_output=True, text=True)
             self.assertEqual(done.stdout.strip(), expected, done.stderr[-600:])
+
+    def test_right_passwords_are_not_errors(self):
+        for _ in range(12):
+            self.client.logout()
+            self.client.post('/login/', {'username': 'capo', 'password': 'pw-Test-12345'})
+            self.assertIn('_auth_user_id', self.client.session)
+        self.assertFalse(FailedLogin.objects.exists())
